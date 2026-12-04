@@ -437,13 +437,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-bold text-white">Almacenamiento Local Offline Activo</span>
+              <span className="font-bold text-white">Base compartida en Supabase</span>
               <span className="px-2 py-0.2 rounded-full text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                100% Seguro
+                Nube + local
               </span>
             </div>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Todos los datos se guardan en esta PC. Puedes exportar una copia completa en JSON o Excel en cualquier momento.
+              Los datos se comparten entre dispositivos y también se conservan en esta PC. Puedes exportar una copia en JSON o Excel cuando quieras.
             </p>
           </div>
         </div>

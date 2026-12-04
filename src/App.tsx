@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Book,
   Member,
@@ -10,6 +10,7 @@ import {
   saveLibraryData,
   calculateLibraryStats,
 } from './utils/storage';
+import { loadCloudLibraryData, saveCloudLibraryData } from './utils/supabaseStorage';
 
 // Layout Components
 import { Navbar } from './components/layout/Navbar';
@@ -36,9 +37,14 @@ import { NotificationsModal } from './components/notifications/NotificationsModa
 import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
 
 export default function App() {
-  // Primary Data State loaded from localStorage / initial seed
+  // The local cache keeps the library usable offline; Supabase is the shared source of truth.
   const [data, setData] = useState(() => loadLibraryData());
   const [cloudHydrated, setCloudHydrated] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'loading' | 'synced' | 'saving' | 'error'>('loading');
+  const lastRemoteUpdatedAt = useRef('');
+  const lastSerializedSnapshot = useRef(JSON.stringify(data));
+  const pendingLocalSave = useRef(false);
+  const saveGeneration = useRef(0);
   const { books, members, loans, settings } = data;
 
   // Active navigation tab: 'dashboard' | 'catalog' | 'loans' | 'members' | 'labels'
@@ -53,22 +59,78 @@ export default function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Load the cloud copy when the app opens. Local data is kept if the bin is empty.
+  // Hydrate from the shared Supabase library record. Keep the local cache if offline.
   useEffect(() => {
-    fetch('https://api.jsonbin.io/v3/b/6a96e75ada38895dfe2b7db0/latest', {
-      headers: { 'X-Access-Key': '$2a$10$FxRzpQtNnYAa6/vpqBCkEea6qyNYJALCybErbZhSJvY/CR/m1gQRO' },
-    })
-      .then((response) => response.ok ? response.json() : null)
-      .then((payload) => {
-        const cloud = payload?.record;
-        if (cloud && Array.isArray(cloud.books) && Array.isArray(cloud.members) && Array.isArray(cloud.loans) && cloud.settings) {
-          const hasCloudData = cloud.books.length > 0 || cloud.members.length > 0 || cloud.loans.length > 0;
-          if (hasCloudData) setData({ books: cloud.books, members: cloud.members, loans: cloud.loans, settings: cloud.settings });
-        }
+    let active = true;
+    loadCloudLibraryData()
+      .then((snapshot) => {
+        if (!active) return;
+        lastRemoteUpdatedAt.current = snapshot.updatedAt;
+        lastSerializedSnapshot.current = JSON.stringify(snapshot.data);
+        setData(snapshot.data);
+        setSyncStatus('synced');
       })
-      .catch(() => undefined)
-      .finally(() => setCloudHydrated(true));
+      .catch((error) => {
+        console.error('No se pudo cargar la biblioteca desde Supabase:', error);
+        if (active) setSyncStatus('error');
+      })
+      .finally(() => {
+        if (active) setCloudHydrated(true);
+      });
+    return () => { active = false; };
   }, []);
+
+  // Persist locally immediately, then sync to Supabase 3 seconds after the last edit.
+  useEffect(() => {
+    if (!cloudHydrated) return;
+    saveLibraryData(books, members, loans, settings);
+    const serialized = JSON.stringify(data);
+    if (serialized === lastSerializedSnapshot.current) return;
+
+    lastSerializedSnapshot.current = serialized;
+    pendingLocalSave.current = true;
+    const generation = ++saveGeneration.current;
+    setSyncStatus('saving');
+    const timer = window.setTimeout(() => {
+      saveCloudLibraryData(data)
+        .then((updatedAt) => {
+          if (generation !== saveGeneration.current) return;
+          lastRemoteUpdatedAt.current = updatedAt;
+          pendingLocalSave.current = false;
+          setSyncStatus('synced');
+        })
+        .catch((error) => {
+          console.error('No se pudo sincronizar la biblioteca con Supabase:', error);
+          if (generation === saveGeneration.current) setSyncStatus('error');
+        });
+    }, 3000);
+
+    return () => window.clearTimeout(timer);
+  }, [books, members, loans, settings, data, cloudHydrated]);
+
+  // Pick up changes made from another device while avoiding overwriting local unsaved edits.
+  useEffect(() => {
+    if (!cloudHydrated) return;
+    let active = true;
+    const refreshFromCloud = async () => {
+      if (pendingLocalSave.current) return;
+      try {
+        const snapshot = await loadCloudLibraryData();
+        if (!active || !snapshot.updatedAt || snapshot.updatedAt === lastRemoteUpdatedAt.current) return;
+        lastRemoteUpdatedAt.current = snapshot.updatedAt;
+        const serialized = JSON.stringify(snapshot.data);
+        if (serialized !== lastSerializedSnapshot.current) {
+          lastSerializedSnapshot.current = serialized;
+          setData(snapshot.data);
+        }
+        setSyncStatus('synced');
+      } catch (error) {
+        console.warn('No se pudo actualizar desde Supabase:', error);
+      }
+    };
+    const timer = window.setInterval(refreshFromCloud, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [cloudHydrated]);
 
   // Modals state
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -403,6 +465,15 @@ export default function App() {
         onOpenGuide={() => setIsGuideOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
+
+      <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3" aria-live="polite">
+        <div className={`text-[11px] px-3 py-2 rounded-xl border ${syncStatus === 'error' ? 'border-rose-500/30 bg-rose-950/30 text-rose-200' : syncStatus === 'saving' || syncStatus === 'loading' ? 'border-amber-500/30 bg-amber-950/20 text-amber-200' : 'border-emerald-500/30 bg-emerald-950/20 text-emerald-200'}`}>
+          {syncStatus === 'loading' && 'Conectando con la base compartida de Supabase…'}
+          {syncStatus === 'saving' && 'Guardando cambios en Supabase…'}
+          {syncStatus === 'synced' && 'Biblioteca sincronizada con Supabase. Los cambios se comparten entre dispositivos.'}
+          {syncStatus === 'error' && 'No se pudo conectar con Supabase. Se conservan los datos de este dispositivo; revisá la conexión antes de seguir editando.'}
+        </div>
+      </div>
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-8 overflow-x-hidden">
