@@ -10,7 +10,8 @@ import {
   saveLibraryData,
   calculateLibraryStats,
 } from './utils/storage';
-import { loadCloudLibraryData, saveCloudLibraryData } from './utils/supabaseStorage';
+import { loadCloudLibraryData, saveCloudLibraryData, LIBRARY_OWNER_EMAIL, supabase } from './utils/supabaseStorage';
+import { LibrarySignIn } from './components/auth/LibrarySignIn';
 
 // Layout Components
 import { Navbar } from './components/layout/Navbar';
@@ -34,11 +35,13 @@ import { SettingsModal } from './components/settings/SettingsModal';
 import { UserGuideModal } from './components/guide/UserGuideModal';
 import { NotificationsModal } from './components/notifications/NotificationsModal';
 
-import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Info, LogOut } from 'lucide-react';
 
 export default function App() {
   // The local cache keeps the library usable offline; Supabase is the shared source of truth.
   const [data, setData] = useState(() => loadLibraryData());
+  const [authReady, setAuthReady] = useState(false);
+  const [isAuthorized, setIsAuthorized] = useState(false);
   const [cloudHydrated, setCloudHydrated] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'loading' | 'synced' | 'saving' | 'error'>('loading');
   const lastRemoteUpdatedAt = useRef('');
@@ -59,14 +62,39 @@ export default function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Hydrate from the shared Supabase library record. Keep the local cache if offline.
+  // Require a verified Supabase session for the single authorized library account.
   useEffect(() => {
+    let active = true;
+    const acceptSession = (session: any) => {
+      if (!active) return;
+      const email = session?.user?.email?.toLowerCase();
+      if (session && email !== LIBRARY_OWNER_EMAIL) {
+        setIsAuthorized(false);
+        window.setTimeout(() => { void supabase.auth.signOut(); }, 0);
+      } else setIsAuthorized(email === LIBRARY_OWNER_EMAIL);
+      setAuthReady(true);
+    };
+    supabase.auth.getSession().then(({ data: { session }, error }) => {
+      if (error) console.error('No se pudo recuperar la sesión:', error);
+      acceptSession(session);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => acceptSession(session));
+    return () => { active = false; subscription.unsubscribe(); };
+  }, []);
+
+  // Load the authorized shared library snapshot; never expose cached data before authentication.
+  useEffect(() => {
+    if (!isAuthorized) {
+      setCloudHydrated(false);
+      return;
+    }
     let active = true;
     loadCloudLibraryData()
       .then((snapshot) => {
         if (!active) return;
         lastRemoteUpdatedAt.current = snapshot.updatedAt;
         lastSerializedSnapshot.current = JSON.stringify(snapshot.data);
+        pendingLocalSave.current = false;
         setData(snapshot.data);
         setSyncStatus('synced');
       })
@@ -74,15 +102,13 @@ export default function App() {
         console.error('No se pudo cargar la biblioteca desde Supabase:', error);
         if (active) setSyncStatus('error');
       })
-      .finally(() => {
-        if (active) setCloudHydrated(true);
-      });
+      .finally(() => { if (active) setCloudHydrated(true); });
     return () => { active = false; };
-  }, []);
+  }, [isAuthorized]);
 
   // Persist locally immediately, then sync to Supabase 3 seconds after the last edit.
   useEffect(() => {
-    if (!cloudHydrated) return;
+    if (!isAuthorized || !cloudHydrated) return;
     saveLibraryData(books, members, loans, settings);
     const serialized = JSON.stringify(data);
     if (serialized === lastSerializedSnapshot.current) return;
@@ -92,25 +118,37 @@ export default function App() {
     const generation = ++saveGeneration.current;
     setSyncStatus('saving');
     const timer = window.setTimeout(() => {
-      saveCloudLibraryData(data)
+      saveCloudLibraryData(data, lastRemoteUpdatedAt.current)
         .then((updatedAt) => {
           if (generation !== saveGeneration.current) return;
           lastRemoteUpdatedAt.current = updatedAt;
           pendingLocalSave.current = false;
           setSyncStatus('synced');
         })
-        .catch((error) => {
+        .catch(async (error) => {
           console.error('No se pudo sincronizar la biblioteca con Supabase:', error);
-          if (generation === saveGeneration.current) setSyncStatus('error');
+          if (generation !== saveGeneration.current) return;
+          if (String(error?.message || '').toLowerCase().includes('conflicto de sincronización')) {
+            try {
+              const latest = await loadCloudLibraryData();
+              lastRemoteUpdatedAt.current = latest.updatedAt;
+              lastSerializedSnapshot.current = JSON.stringify(latest.data);
+              pendingLocalSave.current = false;
+              setData(latest.data);
+              setSyncStatus('synced');
+              showToast('La biblioteca se actualizó desde otro dispositivo. Volvé a aplicar tu cambio.', 'info');
+              return;
+            } catch { /* keep local cache and show error below */ }
+          }
+          setSyncStatus('error');
         });
     }, 3000);
-
     return () => window.clearTimeout(timer);
-  }, [books, members, loans, settings, data, cloudHydrated]);
+  }, [books, members, loans, settings, data, cloudHydrated, isAuthorized]);
 
-  // Pick up changes made from another device while avoiding overwriting local unsaved edits.
+  // Poll the shared snapshot to pick up changes made from another device.
   useEffect(() => {
-    if (!cloudHydrated) return;
+    if (!isAuthorized || !cloudHydrated) return;
     let active = true;
     const refreshFromCloud = async () => {
       if (pendingLocalSave.current) return;
@@ -130,7 +168,7 @@ export default function App() {
     };
     const timer = window.setInterval(refreshFromCloud, 3000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [cloudHydrated]);
+  }, [cloudHydrated, isAuthorized]);
 
   // Modals state
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -396,6 +434,29 @@ export default function App() {
     showToast('Base de datos restaurada correctamente');
   };
 
+  const handleCloudBackup = async (backupSettings: LibrarySettings) => {
+    const latest = await loadCloudLibraryData();
+    if (lastRemoteUpdatedAt.current && latest.updatedAt !== lastRemoteUpdatedAt.current) {
+      lastRemoteUpdatedAt.current = latest.updatedAt;
+      lastSerializedSnapshot.current = JSON.stringify(latest.data);
+      pendingLocalSave.current = false;
+      setData(latest.data);
+      throw new Error('La biblioteca cambió en otro dispositivo. Se actualizó la pantalla; volvé a intentar el respaldo.');
+    }
+    const snapshot = { books, members, loans, settings: backupSettings };
+    const updatedAt = await saveCloudLibraryData(snapshot, latest.updatedAt);
+    lastRemoteUpdatedAt.current = updatedAt;
+    lastSerializedSnapshot.current = JSON.stringify(snapshot);
+    pendingLocalSave.current = false;
+    saveLibraryData(snapshot.books, snapshot.members, snapshot.loans, snapshot.settings);
+    setData(snapshot);
+    setSyncStatus('synced');
+  };
+
+  if (!authReady) return <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center text-sm">Verificando acceso seguro…</main>;
+  if (!isAuthorized) return <LibrarySignIn />;
+  if (!cloudHydrated && syncStatus === 'loading') return <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center text-sm">Conectando con la biblioteca segura…</main>;
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-slate-950 w-full max-w-full overflow-x-hidden">
       {/* Toast Notification */}
@@ -441,11 +502,14 @@ export default function App() {
       />
 
       <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3" aria-live="polite">
-        <div className={`text-[11px] px-3 py-2 rounded-xl border ${syncStatus === 'error' ? 'border-rose-500/30 bg-rose-950/30 text-rose-200' : syncStatus === 'saving' || syncStatus === 'loading' ? 'border-amber-500/30 bg-amber-950/20 text-amber-200' : 'border-emerald-500/30 bg-emerald-950/20 text-emerald-200'}`}>
-          {syncStatus === 'loading' && 'Conectando con la base compartida de Supabase…'}
-          {syncStatus === 'saving' && 'Guardando cambios en Supabase…'}
-          {syncStatus === 'synced' && 'Biblioteca sincronizada con Supabase. Los cambios se comparten entre dispositivos.'}
-          {syncStatus === 'error' && 'No se pudo conectar con Supabase. Se conservan los datos de este dispositivo; revisá la conexión antes de seguir editando.'}
+        <div className={`text-[11px] px-3 py-2 rounded-xl border flex items-center justify-between gap-3 ${syncStatus === 'error' ? 'border-rose-500/30 bg-rose-950/30 text-rose-200' : syncStatus === 'saving' || syncStatus === 'loading' ? 'border-amber-500/30 bg-amber-950/20 text-amber-200' : 'border-emerald-500/30 bg-emerald-950/20 text-emerald-200'}`}>
+          <span>
+            {syncStatus === 'loading' && 'Conectando con la base privada de Supabase…'}
+            {syncStatus === 'saving' && 'Guardando cambios en Supabase…'}
+            {syncStatus === 'synced' && 'Biblioteca privada sincronizada entre dispositivos.'}
+            {syncStatus === 'error' && 'No se pudo sincronizar. Se conservan los datos locales; revisá la conexión antes de seguir editando.'}
+          </span>
+          <button onClick={() => void supabase.auth.signOut()} className="shrink-0 flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-slate-300 hover:text-white" aria-label="Cerrar sesión"><LogOut className="h-3 w-3" /> Salir</button>
         </div>
       </div>
 
@@ -651,6 +715,7 @@ export default function App() {
         members={members}
         loans={loans}
         onDataRestored={handleDataRestored}
+        onCloudBackup={handleCloudBackup}
       />
 
       {/* User Guide Modal */}

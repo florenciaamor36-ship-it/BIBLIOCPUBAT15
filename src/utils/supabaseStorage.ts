@@ -1,9 +1,18 @@
+import { createClient } from '@supabase/supabase-js';
 import { Book, Member, Loan, LibrarySettings } from '../types/library';
 
-const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || 'https://ayoxwnqzrfojknhlocdg.supabase.co').replace(/\/$/, '');
-const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-const LIBRARY_ROW_ID = 2;
-const TABLE_URL = `${SUPABASE_URL}/rest/v1/app_data`;
+export const LIBRARY_OWNER_EMAIL = 'florenciaamor36@gmail.com';
+export const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || 'https://lxftxuggqxjlfsyrecyy.supabase.co').replace(/\/$/, '');
+export const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  auth: {
+    autoRefreshToken: true,
+    persistSession: true,
+    detectSessionInUrl: true,
+    flowType: 'implicit',
+  },
+});
 
 export interface LibraryData {
   books: Book[];
@@ -17,57 +26,40 @@ export interface RemoteLibrarySnapshot {
   updatedAt: string;
 }
 
-function headers(): Record<string, string> {
-  if (!SUPABASE_KEY) throw new Error('Falta configurar la clave pública de Supabase.');
-  return {
-    apikey: SUPABASE_KEY,
-    Authorization: `Bearer ${SUPABASE_KEY}`,
-    'Content-Type': 'application/json',
-  };
-}
-
 function isLibraryData(value: any): value is LibraryData {
   return !!value && Array.isArray(value.books) && Array.isArray(value.members) &&
     Array.isArray(value.loans) && !!value.settings && typeof value.settings === 'object';
 }
 
-function unwrapPayload(payload: any): LibraryData | null {
-  const candidate = payload?.record || payload?.payload?.record || payload;
-  return isLibraryData(candidate) ? candidate : null;
-}
-
-async function fetchSnapshot(): Promise<RemoteLibrarySnapshot> {
-  const response = await fetch(`${TABLE_URL}?id=eq.${LIBRARY_ROW_ID}&select=payload,updated_at`, {
-    headers: headers(),
-    cache: 'no-store',
-  });
-  if (!response.ok) throw new Error(`Supabase respondió ${response.status}.`);
-  const rows = await response.json();
-  const row = Array.isArray(rows) ? rows[0] : null;
-  const data = unwrapPayload(row?.payload);
-  if (!row || !data) throw new Error('No se encontró un registro válido de la biblioteca en Supabase.');
-  return { data, updatedAt: String(row.updated_at || '') };
+function unwrapSnapshot(value: any): RemoteLibrarySnapshot {
+  const payload = value?.data || value?.record || value?.payload?.record || value;
+  if (!isLibraryData(payload)) throw new Error('Supabase no devolvió un registro válido de biblioteca.');
+  const updatedAt = String(value?.updatedAt || value?.updated_at || '');
+  if (!updatedAt) throw new Error('Supabase no devolvió la fecha de actualización.');
+  return { data: payload, updatedAt };
 }
 
 export async function loadCloudLibraryData(): Promise<RemoteLibrarySnapshot> {
-  return fetchSnapshot();
+  const { data, error } = await supabase.rpc('get_library_snapshot');
+  if (error) throw new Error(error.message || 'No se pudo cargar la biblioteca.');
+  return unwrapSnapshot(data);
 }
 
-export async function saveCloudLibraryData(data: LibraryData): Promise<string> {
-  const updatedAt = new Date().toISOString();
-  const payload = {
+export async function saveCloudLibraryData(data: LibraryData, expectedUpdatedAt: string): Promise<string> {
+  const snapshot = {
     version: '3.0',
     app: 'Biblioteca y Control de Pabellones',
-    exportDate: updatedAt,
-    ...data,
+    exportDate: new Date().toISOString(),
+    books: data.books,
+    members: data.members,
+    loans: data.loans,
+    settings: data.settings,
   };
-  const response = await fetch(`${TABLE_URL}?id=eq.${LIBRARY_ROW_ID}&select=id,updated_at`, {
-    method: 'PATCH',
-    headers: { ...headers(), Prefer: 'return=representation' },
-    body: JSON.stringify({ payload, updated_at: updatedAt }),
+  const { data: updatedAt, error } = await supabase.rpc('save_library_snapshot', {
+    p_snapshot: snapshot,
+    p_expected_updated_at: expectedUpdatedAt,
   });
-  if (!response.ok) throw new Error(`No se pudo guardar en Supabase (${response.status}).`);
-  const rows = await response.json();
-  if (!Array.isArray(rows) || rows.length === 0) throw new Error('Supabase no encontró el registro de la biblioteca para actualizar.');
-  return String(rows[0].updated_at || updatedAt);
+  if (error) throw new Error(error.message || 'No se pudo guardar la biblioteca.');
+  if (typeof updatedAt !== 'string' || !updatedAt) throw new Error('Supabase no confirmó el guardado.');
+  return updatedAt;
 }

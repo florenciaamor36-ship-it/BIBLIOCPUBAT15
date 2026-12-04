@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { X, Settings, Download, Upload, RotateCcw, Save, ShieldCheck, Database, FileSpreadsheet, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Book, Member, Loan, LibrarySettings } from '../../types/library';
 import { exportBackupJson, exportBooksToCsv, resetToInitialData } from '../../utils/storage';
-import { loadCloudLibraryData, saveCloudLibraryData } from '../../utils/supabaseStorage';
+import { loadCloudLibraryData } from '../../utils/supabaseStorage';
 import { CpuPastoralLogo } from '../common/CpuPastoralLogo';
 
 interface SettingsModalProps {
@@ -14,6 +14,7 @@ interface SettingsModalProps {
   members: Member[];
   loans: Loan[];
   onDataRestored: (data: { books: Book[]; members: Member[]; loans: Loan[]; settings: LibrarySettings }) => void;
+  onCloudBackup: (settings: LibrarySettings) => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -25,6 +26,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   members,
   loans,
   onDataRestored,
+  onCloudBackup,
 }) => {
   const [formData, setFormData] = useState<LibrarySettings>({ ...settings });
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -356,7 +358,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={async () => {
                   try {
-                    await saveCloudLibraryData({ books, members, loans, settings: formData });
+                    await onCloudBackup(formData);
                     setImportStatus('¡Respaldo guardado en Supabase!');
                     setTimeout(() => setImportStatus(null), 3000);
                   } catch (e) {
