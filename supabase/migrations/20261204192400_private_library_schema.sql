@@ -187,10 +187,10 @@ begin
     raise serialization_failure using message = 'La biblioteca cambió en otro dispositivo. Se necesita actualizar antes de guardar.';
   end if;
 
-  delete from public.library_loans;
-  delete from public.library_book_copies;
-  delete from public.library_members;
-  delete from public.library_books;
+  delete from public.library_loans where true;
+  delete from public.library_book_copies where true;
+  delete from public.library_members where true;
+  delete from public.library_books where true;
 
   for v_book in select value from jsonb_array_elements(p_snapshot->'books') loop
     insert into public.library_books(id,book_number,title,author,category,publish_year,total_copies,available_copies,status,notes,isbn,publisher,edition,dewey_code,topographic_signature,barcode,condition,summary)
