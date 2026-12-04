@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { X, Settings, Download, Upload, RotateCcw, Save, ShieldCheck, Database, FileSpreadsheet, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Book, Member, Loan, LibrarySettings } from '../../types/library';
 import { exportBackupJson, exportBooksToCsv, resetToInitialData } from '../../utils/storage';
+import { loadCloudLibraryData, saveCloudLibraryData } from '../../utils/supabaseStorage';
 import { CpuPastoralLogo } from '../common/CpuPastoralLogo';
 
 interface SettingsModalProps {
@@ -355,29 +356,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={async () => {
                   try {
-                    const response = await fetch('https://api.jsonbin.io/v3/b/6a96e75ada38895dfe2b7db0', {
-                      method: 'PUT',
-                      headers: { 'Content-Type': 'application/json', 'X-Access-Key': '$2a$10$FxRzpQtNnYAa6/vpqBCkEea6qyNYJALCybErbZhSJvY/CR/m1gQRO' },
-                      body: JSON.stringify({ books, members, loans, settings: formData }),
-                    });
-                    if (response.ok) {
-                      setImportStatus('¡Respaldo en la nube (JSONBin) realizado con éxito!');
-                      setTimeout(() => setImportStatus(null), 3000);
-                    } else {
-                      setImportStatus('Error al realizar respaldo en la nube.');
-                    }
+                    await saveCloudLibraryData({ books, members, loans, settings: formData });
+                    setImportStatus('¡Respaldo guardado en Supabase!');
+                    setTimeout(() => setImportStatus(null), 3000);
                   } catch (e) {
-                    setImportStatus('Error de conexión con el servidor.');
+                    setImportStatus('Error al guardar el respaldo en Supabase.');
                   }
                 }}
                 className="p-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-left transition-colors flex flex-col justify-between"
               >
                 <div className="flex items-center gap-2 text-indigo-400 font-semibold text-xs mb-1">
                   <Database className="w-4 h-4" />
-                  Respaldar en Nube
+                  Respaldar en Supabase
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Guardar datos cifrados en JSONBin.
+                  Guardar una copia actual en la base compartida de Supabase.
                 </p>
               </button>
 
@@ -385,28 +378,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={async () => {
                   try {
-                    const response = await fetch('https://api.jsonbin.io/v3/b/6a96e75ada38895dfe2b7db0/latest', { headers: { 'X-Access-Key': '$2a$10$FxRzpQtNnYAa6/vpqBCkEea6qyNYJALCybErbZhSJvY/CR/m1gQRO' } });
-                    if (response.ok) {
-                      const data = await response.json();
-                      onDataRestored(data);
-                      setFormData(data.settings);
-                      setImportStatus('¡Datos restaurados desde la nube con éxito!');
-                      setTimeout(() => setImportStatus(null), 3000);
-                    } else {
-                      setImportStatus('Error al cargar respaldo desde la nube.');
-                    }
+                    const snapshot = await loadCloudLibraryData();
+                    onDataRestored(snapshot.data);
+                    setFormData(snapshot.data.settings);
+                    setImportStatus('¡Datos restaurados desde Supabase!');
+                    setTimeout(() => setImportStatus(null), 3000);
                   } catch (e) {
-                    setImportStatus('Error de conexión con el servidor.');
+                    setImportStatus('Error al cargar el respaldo desde Supabase.');
                   }
                 }}
                 className="p-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-left transition-colors flex flex-col justify-between"
               >
                 <div className="flex items-center gap-2 text-cyan-400 font-semibold text-xs mb-1">
                   <Upload className="w-4 h-4" />
-                  Restaurar de Nube
+                  Restaurar desde Supabase
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Cargar datos desde JSONBin.
+                  Cargar la última versión compartida guardada en Supabase.
                 </p>
               </button>
 

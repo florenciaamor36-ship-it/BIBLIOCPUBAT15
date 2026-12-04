@@ -156,32 +156,6 @@ export default function App() {
   // Label maker preselection
   const [labelPreselectedBookIds, setLabelPreselectedBookIds] = useState<string[]>([]);
 
-  // Save locally and create a cloud backup 5 seconds after the last change.
-  useEffect(() => {
-    if (!cloudHydrated) return;
-    saveLibraryData(books, members, loans, settings);
-
-    const timer = window.setTimeout(() => {
-      fetch('https://api.jsonbin.io/v3/b/6a96e75ada38895dfe2b7db0', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'X-Access-Key': '$2a$10$FxRzpQtNnYAa6/vpqBCkEea6qyNYJALCybErbZhSJvY/CR/m1gQRO' },
-        body: JSON.stringify({
-          version: '2.0',
-          app: 'Biblioteca y Control de Pabellones',
-          exportDate: new Date().toISOString(),
-          settings,
-          books,
-          members,
-          loans,
-        }),
-      }).catch((error) => {
-        console.error('No se pudo realizar el respaldo automático:', error);
-      });
-    }, 5000);
-
-    return () => window.clearTimeout(timer);
-  }, [books, members, loans, settings, cloudHydrated]);
-
   // Derived library statistics
   const stats = useMemo(() => {
     return calculateLibraryStats(books, members, loans);
