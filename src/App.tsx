@@ -12,6 +12,7 @@ import {
 } from './utils/storage';
 import { loadCloudLibraryData, saveCloudLibraryData, LIBRARY_OWNER_EMAIL, supabase } from './utils/supabaseStorage';
 import { LibrarySignIn } from './components/auth/LibrarySignIn';
+import { PasswordSetup } from './components/auth/PasswordSetup';
 
 // Layout Components
 import { Navbar } from './components/layout/Navbar';
@@ -174,6 +175,7 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isPasswordSetupOpen, setIsPasswordSetupOpen] = useState(false);
 
   // Book modals
   const [isBookFormOpen, setIsBookFormOpen] = useState(false);
@@ -509,9 +511,11 @@ export default function App() {
             {syncStatus === 'synced' && 'Biblioteca privada sincronizada entre dispositivos.'}
             {syncStatus === 'error' && 'No se pudo sincronizar. Se conservan los datos locales; revisá la conexión antes de seguir editando.'}
           </span>
-          <button onClick={() => void supabase.auth.signOut()} className="shrink-0 flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-slate-300 hover:text-white" aria-label="Cerrar sesión"><LogOut className="h-3 w-3" /> Salir</button>
+          <div className="flex shrink-0 items-center gap-2"><button onClick={() => setIsPasswordSetupOpen(true)} className="rounded-lg border border-slate-700 px-2 py-1 text-slate-300 hover:text-white">Configurar contraseña</button><button onClick={() => void supabase.auth.signOut()} className="flex items-center gap-1 rounded-lg border border-slate-700 px-2 py-1 text-slate-300 hover:text-white" aria-label="Cerrar sesión"><LogOut className="h-3 w-3" /> Salir</button></div>
         </div>
       </div>
+
+      {isPasswordSetupOpen && <PasswordSetup onClose={() => setIsPasswordSetupOpen(false)} />}
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-20 md:pb-8 overflow-x-hidden">

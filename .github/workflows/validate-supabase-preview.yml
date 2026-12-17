@@ -2,7 +2,7 @@ name: Validate Supabase library preview
 
 on:
   push:
-    branches: [zapia/supabase-migration]
+    branches: [zapia/supabase-migration, zapia/simple-password-login]
   workflow_dispatch:
 
 permissions:
